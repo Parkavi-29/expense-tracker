@@ -1,0 +1,332 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Expense Tracker</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6fb;color:#20263a;font-family:Arial,sans-serif}
+.container{max-width:1050px;margin:40px auto;padding:20px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{margin:0;color:#303e72}
+.subtitle{color:#75809a;margin-top:8px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:28px 0}
+.card,.panel{background:white;padding:22px;border-radius:14px;box-shadow:0 5px 20px #17234b0c}
+.card small{color:#77819a}
+.card h2{margin:10px 0 0;font-size:27px;color:#4355a5}
+.panel{margin-bottom:20px}
+h3{margin-top:0}
+form{display:grid;grid-template-columns:repeat(2,1fr);gap:13px}
+input,select,textarea{width:100%;padding:12px;border:1px solid #dce1ed;border-radius:8px;font:inherit}
+textarea{grid-column:1/-1;resize:vertical}
+button{border:0;border-radius:8px;padding:11px 17px;background:#5266c9;color:white;font-weight:bold;cursor:pointer}
+button:hover{opacity:.9}
+button:disabled{opacity:.5;cursor:wait}
+.form-actions{grid-column:1/-1;display:flex;gap:10px}
+.cancel{background:#77819a}
+.toolbar{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:15px}
+.toolbar select{max-width:200px}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:650px}
+th,td{text-align:left;padding:13px 10px;border-bottom:1px solid #edf0f6}
+th{color:#77819a;font-size:13px}
+.actions{display:flex;gap:7px}
+.edit{background:#e8edff;color:#4355a5}
+.delete{background:#ffe9e9;color:#bb4545}
+.message{margin:14px 0;color:#5266c9;min-height:20px}
+.error{color:#bb4545}
+.empty{text-align:center;color:#77819a;padding:25px}
+@media(max-width:650px){
+ .container{margin:15px auto;padding:14px}
+ .cards{grid-template-columns:1fr}
+ form{grid-template-columns:1fr}
+ textarea,.form-actions{grid-column:1}
+}
+</style>
+</head>
+<body>
+<div class="container">
+<header>
+ <div>
+  <h1>Expense Tracker</h1>
+  <p class="subtitle">Manage your money, one expense at a time.</p>
+ </div>
+ <strong id="today"></strong>
+</header>
+
+<section class="cards">
+ <div class="card">
+  <small>Total Expenses</small>
+  <h2 id="total">₹0.00</h2>
+ </div>
+ <div class="card">
+  <small>Number of Expenses</small>
+  <h2 id="count">0</h2>
+ </div>
+ <div class="card">
+  <small>Highest Expense</small>
+  <h2 id="highest">₹0.00</h2>
+ </div>
+</section>
+
+<section class="panel">
+ <h3 id="formTitle">Add New Expense</h3>
+ <form id="expenseForm">
+  <input type="hidden" id="expenseId">
+
+  <input id="title" placeholder="Expense title" required maxlength="100">
+
+  <input id="amount" type="number" min="0.01"
+         step="0.01" placeholder="Amount (₹)" required>
+
+  <select id="category" required>
+   <option value="">Choose category</option>
+   <option>Food</option>
+   <option>Travel</option>
+   <option>Shopping</option>
+   <option>Bills</option>
+   <option>Other</option>
+  </select>
+
+  <input id="date" type="date" required>
+
+  <textarea id="notes" rows="2"
+            placeholder="Notes (optional)"></textarea>
+
+  <div class="form-actions">
+   <button type="submit" id="saveBtn">Add Expense</button>
+   <button type="button" class="cancel"
+           id="cancelBtn" hidden>Cancel</button>
+  </div>
+ </form>
+ <div id="message" class="message" role="status"></div>
+</section>
+
+<section class="panel">
+ <div class="toolbar">
+  <h3>Expense History</h3>
+  <select id="filter">
+   <option value="All">All Categories</option>
+   <option>Food</option>
+   <option>Travel</option>
+   <option>Shopping</option>
+   <option>Bills</option>
+   <option>Other</option>
+  </select>
+ </div>
+
+ <div class="table-wrap">
+  <table>
+   <thead>
+    <tr>
+     <th>Title</th>
+     <th>Category</th>
+     <th>Date</th>
+     <th>Amount</th>
+     <th>Actions</th>
+    </tr>
+   </thead>
+   <tbody id="expenseRows"></tbody>
+  </table>
+ </div>
+ <div id="empty" class="empty" hidden>No expenses found. Add your first expense!</div>
+</section>
+</div>
+
+<script>
+const API = "/api/expenses";
+
+const $ = id => document.getElementById(id);
+
+let expenses = [];
+
+function escapeHTML(value = "") {
+ return String(value).replace(/[&<>"']/g, char => ({
+  "&":"&amp;", "<":"&lt;", ">":"&gt;",
+  '"':"&quot;", "'":"&#39;"
+ })[char]);
+}
+
+function money(value) {
+ return new Intl.NumberFormat("en-IN", {
+  style:"currency",
+  currency:"INR"
+ }).format(Number(value) || 0);
+}
+
+function showMessage(message, error = false) {
+ $("message").textContent = message;
+ $("message").className = "message" + (error ? " error" : "");
+}
+
+async function request(url, options = {}) {
+ const response = await fetch(url, {
+  ...options,
+  headers: {
+   "Content-Type":"application/json",
+   ...options.headers
+  }
+ });
+
+ if (!response.ok) {
+  let message = "Something went wrong";
+  try {
+   const data = await response.json();
+   message = data.detail || data.message || data.error || message;
+  } catch {}
+  throw new Error(message);
+ }
+
+ if (response.status === 204) return null;
+ return response.json();
+}
+
+async function loadExpenses() {
+ try {
+  expenses = await request(API);
+  renderExpenses();
+ } catch (error) {
+  showMessage("Unable to load expenses: " + error.message, true);
+ }
+}
+
+function renderExpenses() {
+ const selected = $("filter").value;
+
+ const filtered = expenses.filter(expense =>
+  selected === "All" || expense.category === selected
+ );
+
+ const total = expenses.reduce(
+  (sum, expense) => sum + Number(expense.amount), 0
+ );
+
+ const highest = expenses.reduce(
+  (max, expense) => Math.max(max, Number(expense.amount)), 0
+ );
+
+ $("total").textContent = money(total);
+ $("count").textContent = expenses.length;
+ $("highest").textContent = money(highest);
+
+ $("expenseRows").innerHTML = filtered.map(expense => `
+  <tr>
+   <td>${escapeHTML(expense.title)}</td>
+   <td>${escapeHTML(expense.category)}</td>
+   <td>${escapeHTML(expense.date)}</td>
+   <td><strong>${money(expense.amount)}</strong></td>
+   <td>
+    <div class="actions">
+     <button class="edit" data-edit="${expense.id}">Edit</button>
+     <button class="delete" data-delete="${expense.id}">Delete</button>
+    </div>
+   </td>
+  </tr>
+ `).join("");
+
+ $("empty").hidden = filtered.length > 0;
+}
+
+function resetForm() {
+ $("expenseForm").reset();
+ $("expenseId").value = "";
+ $("date").value = new Date().toISOString().slice(0,10);
+ $("formTitle").textContent = "Add New Expense";
+ $("saveBtn").textContent = "Add Expense";
+ $("cancelBtn").hidden = true;
+}
+
+$("expenseForm").addEventListener("submit", async event => {
+ event.preventDefault();
+
+ const id = $("expenseId").value;
+
+ const expense = {
+  title: $("title").value.trim(),
+  amount: Number($("amount").value),
+  category: $("category").value,
+  date: $("date").value,
+  notes: $("notes").value.trim()
+ };
+
+ if (!expense.title || expense.amount <= 0 || !expense.date) {
+  showMessage("Please enter valid expense details.", true);
+  return;
+ }
+
+ $("saveBtn").disabled = true;
+
+ try {
+  if (id) {
+   await request(`${API}/${id}`, {
+    method:"PUT",
+    body:JSON.stringify(expense)
+   });
+   showMessage("Expense updated successfully!");
+  } else {
+   await request(API, {
+    method:"POST",
+    body:JSON.stringify(expense)
+   });
+   showMessage("Expense added successfully!");
+  }
+
+  resetForm();
+  await loadExpenses();
+ } catch (error) {
+  showMessage(error.message, true);
+ } finally {
+  $("saveBtn").disabled = false;
+ }
+});
+
+$("expenseRows").addEventListener("click", async event => {
+ const editId = event.target.dataset.edit;
+ const deleteId = event.target.dataset.delete;
+
+ if (editId) {
+  const expense = expenses.find(e => e.id === Number(editId));
+  if (!expense) return;
+
+  $("expenseId").value = expense.id;
+  $("title").value = expense.title;
+  $("amount").value = expense.amount;
+  $("category").value = expense.category;
+  $("date").value = expense.date;
+  $("notes").value = expense.notes || "";
+
+  $("formTitle").textContent = "Edit Expense";
+  $("saveBtn").textContent = "Update Expense";
+  $("cancelBtn").hidden = false;
+
+  window.scrollTo({top:0,behavior:"smooth"});
+ }
+
+ if (deleteId) {
+  if (!confirm("Are you sure you want to delete this expense?")) return;
+
+  try {
+   await request(`${API}/${deleteId}`, {method:"DELETE"});
+   showMessage("Expense deleted successfully!");
+   await loadExpenses();
+  } catch (error) {
+   showMessage(error.message, true);
+  }
+ }
+});
+
+$("filter").addEventListener("change", renderExpenses);
+
+$("cancelBtn").addEventListener("click", resetForm);
+
+$("today").textContent = new Date().toLocaleDateString(
+ "en-IN", {day:"numeric",month:"short",year:"numeric"}
+);
+
+resetForm();
+loadExpenses();
+</script>
+</body>
+</html>
